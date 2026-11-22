@@ -7,13 +7,14 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useAuthStore } from '@store/auth/store'
+import { useLocalDraftsStore } from '@store/cvs/drafts/store'
 import { useCvsListStore } from '@store/cvs/list/store'
 import type { Cv } from '@store/cvs/single/types'
 import { useAccessActive } from '@hooks/useAccess'
 import { usePdfDownload } from '@hooks/usePdfDownload'
 import { RETURN_TO_QUERY, ROUTES } from '@constants/routes'
 import { classifyError, errorCopyKey } from '@helpers/error'
-import { clearLocalDraft, hasLocalDrafts, listLocalDrafts, type LocalDraft } from '@helpers/localDraft'
+import { hasLocalDrafts, type LocalDraft } from '@helpers/localDraft'
 import { reportError } from '@helpers/reportError'
 import { ErrorState } from '@components/ui/ErrorState'
 import { AccessBanner } from './AccessBanner'
@@ -39,8 +40,13 @@ export const DashboardClient: FC = () => {
   const [loadError, setLoadError] = useState<unknown>(null)
   /** The API knows no owner here: signed out and no guest cookie, so no server CVs. */
   const [noOwner, setNoOwner] = useState(false)
-  /** This browser's drafts (`helpers/localDraft`); opening one signed in imports it to the account. */
-  const [drafts, setDrafts] = useState<LocalDraft[]>([])
+  /**
+   * This browser's drafts (`helpers/localDraft`). Signed in, they wait for the account's answer
+   * (`LocalDraftsPrompt`); opening one meanwhile adds it to the account.
+   */
+  const drafts = useLocalDraftsStore.use.drafts()
+  const refreshDrafts = useLocalDraftsStore.use.refresh()
+  const discardDrafts = useLocalDraftsStore.use.discard()
 
   const load = useCallback(
     () =>
@@ -56,11 +62,9 @@ export const DashboardClient: FC = () => {
     void load()
   }, [load])
 
-  useEffect(() => {
-    // localStorage exists only after hydration — the external system this effect reads.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDrafts(listLocalDrafts())
-  }, [])
+  // localStorage exists only after hydration; read again on every visit (the editor may have
+  // imported one since).
+  useEffect(() => refreshDrafts(), [refreshDrafts])
 
   // Nothing of theirs in this browser and not signed in: the dashboard is the account's.
   const nothingHere = isGuest && noOwner && !drafts.length && !hasLocalDrafts()
@@ -101,8 +105,7 @@ export const DashboardClient: FC = () => {
       okButtonProps: { danger: true },
       cancelText: tCommon('cancel'),
       onOk: () => {
-        clearLocalDraft(draft.id)
-        setDrafts((current) => current.filter((item) => item.id !== draft.id))
+        discardDrafts([draft.id])
         message.success(t('deleted'))
       },
     })

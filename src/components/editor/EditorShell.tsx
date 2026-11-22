@@ -6,15 +6,15 @@ import { Button, Drawer, Spin } from 'antd'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { createCvAPI, getCvAPI } from '@api/cvs/main'
+import { getCvAPI } from '@api/cvs/main'
 import { useAuthStore } from '@store/auth/store'
 import { useCvEditorStore, useCvEditorStoreBase } from '@store/cvs/single/store'
 import { COMPACT_QUERY, useMediaQuery } from '@hooks/useMediaQuery'
 import { CHECKOUT_QUERY, editorPath, newCvPath, RETURN_TO_QUERY, ROUTES } from '@constants/routes'
 import { DEFAULT_TEMPLATE_ID } from '@constants/templates'
-import { dedupe } from '@helpers/dedupe'
+import { importLocalDraft } from '@helpers/draftImport'
 import { classifyError } from '@helpers/error'
-import { clearLocalDraft, isDraftId, LEGACY_DRAFT_ID, listLocalDrafts, readLocalDraft } from '@helpers/localDraft'
+import { importedCvIdOf, isDraftId, LEGACY_DRAFT_ID, listLocalDrafts, readLocalDraft } from '@helpers/localDraft'
 import { LeaveGuard } from '@components/layout/LeaveGuard'
 import { ErrorState } from '@components/ui/ErrorState'
 import { CanvasZoomControl } from './canvas/CanvasZoomControl'
@@ -86,19 +86,21 @@ export const EditorShell: FC<Props> = ({ cvId, autoCheckout }) => {
       return router.replace(latest ? `${editorPath(latest.id)}${checkoutQuery}` : newCvPath(DEFAULT_TEMPLATE_ID))
     }
     if (isDraftId(cvId)) {
-      const draft = readLocalDraft(cvId)
-      if (!draft) return router.replace(newCvPath(DEFAULT_TEMPLATE_ID))
       if (!user) {
-        loadDocument({ cvId, doc: draft })
-        return setState({ phase: 'ready' })
+        const draft = readLocalDraft(cvId)
+        if (draft) {
+          loadDocument({ cvId, doc: draft })
+          return setState({ phase: 'ready' })
+        }
+        // Saved on the server since (bought, or imported before signing out): that CV, or sign-in to it.
+        const savedAs = importedCvIdOf(cvId)
+        return router.replace(savedAs ? `${editorPath(savedAs)}${checkoutQuery}` : newCvPath(DEFAULT_TEMPLATE_ID))
       }
+      // Signed in: the draft becomes the account's CV — or already did (the sign-in prompt,
+      // another tab), and the same CV opens rather than a copy.
       setState({ phase: 'importing' })
-      const createdId = await dedupe(`import-draft:${cvId}`, async () => {
-        const created = await createCvAPI(draft)
-        clearLocalDraft(cvId)
-        return created.id
-      })
-      return router.replace(`${editorPath(createdId)}${checkoutQuery}`)
+      const savedAs = await importLocalDraft(cvId)
+      return router.replace(savedAs ? `${editorPath(savedAs)}${checkoutQuery}` : newCvPath(DEFAULT_TEMPLATE_ID))
     }
 
     let cv

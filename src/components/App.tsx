@@ -4,6 +4,7 @@ import { type FC, type PropsWithChildren, useEffect } from 'react'
 import { App as AntApp, ConfigProvider } from 'antd'
 import hyAM from 'antd/locale/hy_AM'
 import { useAuthStoreBase } from '@store/auth/store'
+import { LocalDraftsPrompt } from '@components/auth/LocalDraftsPrompt'
 import { antdTheme } from '@styles/theme'
 
 /** Resolves the session once per page load; every island then reads it from the store. */
@@ -23,6 +24,7 @@ export const App: FC<PropsWithChildren> = ({ children }) => (
     {/* component={false}: context only, no wrapper element — enables App.useApp(). */}
     <AntApp component={false}>
       <AuthBootstrap />
+      <LocalDraftsPrompt />
       {children}
     </AntApp>
   </ConfigProvider>

@@ -21,7 +21,7 @@ import { basicContent } from '@helpers/basicCv'
 import { formatDateTime } from '@helpers/date'
 import { classifyError } from '@helpers/error'
 import { markGuestCvs } from '@helpers/guestCvs'
-import { clearLocalDraft, isDraftId } from '@helpers/localDraft'
+import { finishDraftImport, isDraftId } from '@helpers/localDraft'
 import { CvPreview } from '@components/cv/CvPreview'
 import { ErrorAlert } from '@components/ui/ErrorAlert'
 import { flushSave } from '../useAutosave'
@@ -91,7 +91,8 @@ export const moveDraftToServer = async (setCvId: (id: string) => void): Promise<
   const { cvId, doc } = useCvEditorStoreBase.getState()
   if (!doc || !isDraftId(cvId)) throw new Error('No draft to buy')
   const created = await createCvAPI(doc)
-  clearLocalDraft(cvId)
+  // Recorded, so the draft's URL in another tab opens this CV rather than a blank one.
+  finishDraftImport(cvId, created.id)
   markGuestCvs()
   setCvId(created.id)
   window.history.replaceState(null, '', editorPath(created.id))

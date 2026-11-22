@@ -4,8 +4,9 @@ import { newContact, newId } from './cvFactory'
 import { reportError } from './reportError'
 
 /**
- * A guest's CVs, kept in this browser until they sign in — then the editor imports each one it
- * opens as a server CV and clears it. Any number of drafts, one storage key each, so starting
+ * A guest's CVs, kept in this browser until they sign in — then they become the account's
+ * (`draftImport.ts`): all at once, asked first when the account has CVs of its own
+ * (`LocalDraftsPrompt`), or one by one as the editor opens them. Any number of drafts, one storage key each, so starting
  * another template never touches the others and two tabs on two drafts never overwrite each
  * other. A draft's id (`draft-…`) is its editor URL: `/editor/draft-…`.
  *
@@ -60,14 +61,16 @@ const parse = (raw: string | null): StoredDraft | null => {
   }
 }
 
-const draftKeys = (): string[] => {
+const keysWith = (prefix: string): string[] => {
   const keys: string[] = []
   for (let index = 0; index < window.localStorage.length; index++) {
     const key = window.localStorage.key(index)
-    if (key?.startsWith(KEY_PREFIX)) keys.push(key)
+    if (key?.startsWith(prefix)) keys.push(key)
   }
   return keys
 }
+
+const draftKeys = (): string[] => keysWith(KEY_PREFIX)
 
 /** The single draft of before becomes one of the many, under an id of its own. */
 const migrateLegacy = (): void => {
@@ -150,4 +153,46 @@ export const clearLocalDraft = (id: string): void => {
   } catch (error) {
     reportError(error, 'localDraft:clear')
   }
+}
+
+/**
+ * Where a draft went once saved on the server: its old URL — open in another tab, or in the
+ * history — then finds the CV instead of a blank one, and a second import of the same draft
+ * gets the same CV instead of a copy. Kept a month.
+ */
+const IMPORTED_PREFIX = 'cv-builder:draft-imported:'
+const IMPORTED_KEEP_MS = 30 * 24 * 60 * 60 * 1000
+
+type ImportRecord = { cvId: string; at: number }
+
+const readImport = (key: string): ImportRecord | null => {
+  const raw = window.localStorage.getItem(key)
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as Partial<ImportRecord>
+  return typeof parsed.cvId === 'string' && typeof parsed.at === 'number' ? { cvId: parsed.cvId, at: parsed.at } : null
+}
+
+/** The server CV this draft became, or null. */
+export const importedCvIdOf = (draftId: string): string | null => {
+  try {
+    return readImport(`${IMPORTED_PREFIX}${draftId}`)?.cvId ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The draft is now the server CV `cvId`: remembers that, then drops the local copy. */
+export const finishDraftImport = (draftId: string, cvId: string): void => {
+  try {
+    const now = Date.now()
+    for (const key of keysWith(IMPORTED_PREFIX)) {
+      const record = readImport(key)
+      if (!record || now - record.at > IMPORTED_KEEP_MS) window.localStorage.removeItem(key)
+    }
+    window.localStorage.setItem(`${IMPORTED_PREFIX}${draftId}`, JSON.stringify({ cvId, at: now } satisfies ImportRecord))
+  } catch (error) {
+    // Only the forwarding is lost: the CV itself is on the server already.
+    reportError(error, 'localDraft:recordImport')
+  }
+  clearLocalDraft(draftId)
 }
