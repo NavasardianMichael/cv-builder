@@ -1,7 +1,7 @@
 'use client'
 
 import { type FC, type ReactNode, useMemo, useState } from 'react'
-import { CheckOutlined, DownloadOutlined, LockOutlined } from '@ant-design/icons'
+import { CheckOutlined, DownloadOutlined, ExclamationCircleFilled, LockOutlined } from '@ant-design/icons'
 import { Alert, Button, Modal } from 'antd'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -24,6 +24,7 @@ import { markGuestCvs } from '@helpers/guestCvs'
 import { finishDraftImport, isDraftId } from '@helpers/localDraft'
 import { CvPreview } from '@components/cv/CvPreview'
 import { ErrorAlert } from '@components/ui/ErrorAlert'
+import { STATUS } from '@styles/tokens'
 import { flushSave } from '../useAutosave'
 
 type Props = {
@@ -99,23 +100,48 @@ export const moveDraftToServer = async (setCvId: (id: string) => void): Promise<
   return created.id
 }
 
-/** What buying without an account means, said before the bank page — not after. */
-const GuestWarning: FC<{ redirecting: boolean; onContinue: () => void; onSignIn: () => void }> = ({
-  redirecting,
-  onContinue,
-  onSignIn,
-}) => {
+type GuestWarningProps = {
+  open: boolean
+  redirecting: boolean
+  onContinue: () => void
+  onSignIn: () => void
+  onClose: () => void
+}
+
+/**
+ * What buying without an account means, said before the bank page — not after: a dialog over
+ * the checkout, where the guest either goes on to pay or signs in first. It cannot be dismissed
+ * while the bank page is being opened.
+ */
+const GuestWarningModal: FC<GuestWarningProps> = ({ open, redirecting, onContinue, onSignIn, onClose }) => {
   const t = useTranslations('Editor.download')
   return (
-    <div className='flex flex-col gap-2'>
-      <Alert type='warning' showIcon className='mb-2' title={t('guestWarningTitle')} description={t('guestWarningText')} />
-      <Button type='primary' size='large' block loading={redirecting} onClick={onContinue}>
-        {redirecting ? t('redirecting') : t('guestContinue')}
-      </Button>
-      <Button size='large' block disabled={redirecting} onClick={onSignIn}>
-        {t('guestSignIn')}
-      </Button>
-    </div>
+    <Modal
+      open={open}
+      onCancel={onClose}
+      closable={!redirecting}
+      mask={{ closable: !redirecting }}
+      keyboard={!redirecting}
+      footer={null}
+      width={440}
+      centered
+      title={
+        <span className='flex items-center gap-2'>
+          <ExclamationCircleFilled style={{ color: STATUS.warning }} />
+          {t('guestWarningTitle')}
+        </span>
+      }
+    >
+      <p className='mt-0 mb-5 text-muted'>{t('guestWarningText')}</p>
+      <div className='flex flex-col gap-2'>
+        <Button type='primary' size='large' block loading={redirecting} onClick={onContinue}>
+          {redirecting ? t('redirecting') : t('guestContinue')}
+        </Button>
+        <Button size='large' block disabled={redirecting} onClick={onSignIn}>
+          {t('guestSignIn')}
+        </Button>
+      </div>
+    </Modal>
   )
 }
 
@@ -146,10 +172,18 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * The two downloads: the free black-and-white PDF, and full access — every template's designed
  * PDF of every CV for `PASS_DAYS` days — with the button that sends the buyer to the bank. The
  * document is saved first either way, so what is printed is what is on screen. Neither needs an
- * account; buying without one is warned about once, on the way to the bank. While access runs
+ * account; buying without one is warned about once, on the way to the bank, in a dialog over
+ * this one (`GuestWarningModal`). While access runs
  * (opened from the days-left chip) the paid side extends it: the new days go on top.
  */
-export const CheckoutModal: FC<Props> = ({ open, onClose, onEarlierPayment, onDownloadBasic, onSignIn, isDownloading }) => {
+export const CheckoutModal: FC<Props> = ({
+  open,
+  onClose,
+  onEarlierPayment,
+  onDownloadBasic,
+  onSignIn,
+  isDownloading,
+}) => {
   const t = useTranslations('Editor.download')
   const cvId = useCvEditorStore.use.cvId()
   const setCvId = useCvEditorStore.use.setCvId()
@@ -174,9 +208,14 @@ export const CheckoutModal: FC<Props> = ({ open, onClose, onEarlierPayment, onDo
       await flushSave()
       const id = isDraftId(cvId) ? await moveDraftToServer(setCvId) : cvId
       // False: an earlier payment may still be open, and the buyer chose not to start another.
-      if (!(await checkout(id))) setRedirecting(false)
+      if (!(await checkout(id))) {
+        setRedirecting(false)
+        setConfirmingGuest(false)
+      }
     } catch (failure) {
       setRedirecting(false)
+      // The failure is shown in the checkout, under the guest warning's dialog.
+      setConfirmingGuest(false)
       if (classifyError(failure).code === ERROR_CODES.earlierPaymentSucceeded) {
         await refreshAccess()
         onEarlierPayment()
@@ -189,47 +228,47 @@ export const CheckoutModal: FC<Props> = ({ open, onClose, onEarlierPayment, onDo
   const unavailable = capabilities !== null && !capabilities.payments
 
   return (
-    <Modal
-      open={open}
-      onCancel={close}
-      footer={null}
-      width={760}
-      title={t('payTitle')}
-      destroyOnHidden
-      // Taller than a short screen (a phone sideways, a laptop at zoom): the modal keeps 30px
-      // above and below and its body scrolls, the title stays, and the page behind never moves.
-      centered
-      classNames={{ body: 'scrollbar-thin' }}
-      styles={{
-        container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 60px)' },
-        header: { flexShrink: 0 },
-        body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' },
-      }}
-    >
-      <div className='grid gap-4 md:grid-cols-2'>
-        <DownloadOption
-          variant='basic'
-          name={t('basicName')}
-          price={t('basicPrice')}
-          items={t.raw('basicIncludes') as string[]}
-        >
-          <Button size='large' block icon={<DownloadOutlined />} loading={isDownloading} onClick={onDownloadBasic}>
-            {t('basicDownload')}
-          </Button>
-        </DownloadOption>
+    <>
+      <Modal
+        open={open}
+        onCancel={close}
+        footer={null}
+        width={880}
+        title={t('payTitle')}
+        destroyOnHidden
+        // Taller than a short screen (a phone sideways, a laptop at zoom): the modal keeps 30px
+        // above and below and its body scrolls, the title stays, and the page behind never moves.
+        centered
+        classNames={{ body: 'scrollbar-thin' }}
+        styles={{
+          container: { display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 60px)' },
+          header: { flexShrink: 0 },
+          // The few pixels of padding, taken back by the margin, keep the cards' rings (box-shadows
+        // drawn outside them) from being clipped by the scroll box.
+        body: { minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', margin: -4, padding: 4 },
+        }}
+      >
+        <div className='grid gap-4 md:grid-cols-2'>
+          <DownloadOption
+            variant='basic'
+            name={t('basicName')}
+            price={t('basicPrice')}
+            items={t.raw('basicIncludes') as string[]}
+          >
+            <Button size='large' block icon={<DownloadOutlined />} loading={isDownloading} onClick={onDownloadBasic}>
+              {t('basicDownload')}
+            </Button>
+          </DownloadOption>
 
-        <DownloadOption
-          variant='designed'
-          name={t('payName', { days: PASS_DAYS })}
-          price={formatAmd(PASS_PRICE_AMD)}
-          items={(t.raw('payIncludes') as string[]).map((item) => item.replaceAll('{days}', String(PASS_DAYS)))}
-          featured
-        >
-          {unavailable && <Alert type='warning' showIcon className='mb-4' title={t('unavailable')} />}
-          {Boolean(error) && <ErrorAlert error={error} className='mb-4' />}
-          {confirmingGuest ? (
-            <GuestWarning redirecting={redirecting} onContinue={() => void pay()} onSignIn={onSignIn} />
-          ) : (
+          <DownloadOption
+            variant='designed'
+            name={t('payName', { days: PASS_DAYS })}
+            price={formatAmd(PASS_PRICE_AMD)}
+            items={(t.raw('payIncludes') as string[]).map((item) => item.replaceAll('{days}', String(PASS_DAYS)))}
+            featured
+          >
+            {unavailable && <Alert type='warning' showIcon className='mb-4' title={t('unavailable')} />}
+            {Boolean(error) && <ErrorAlert error={error} className='mb-4' />}
             <Button
               type='primary'
               size='large'
@@ -241,30 +280,40 @@ export const CheckoutModal: FC<Props> = ({ open, onClose, onEarlierPayment, onDo
             >
               {redirecting ? t('redirecting') : t('pay', { price: formatAmd(PASS_PRICE_AMD) })}
             </Button>
-          )}
-          <PassTerms />
-        </DownloadOption>
-      </div>
-      <section className='mt-4 rounded-xl bg-canvas p-4 text-sm'>
-        <h3 className='m-0 text-sm font-bold text-ink'>{t('afterTitle', { days: PASS_DAYS })}</h3>
-        <p className='m-0 mt-1 leading-relaxed'>{t('afterText', { days: PASS_DAYS })}</p>
-        <p className='m-0 mt-2 text-xs leading-relaxed text-muted'>{t('keptText')}</p>
-      </section>
-      <p className='mt-4 mb-0 text-xs leading-relaxed'>{t('secure')}</p>
-      <p className='mt-1 mb-0 text-xs'>
-        {t.rich('agree', {
-          terms: (chunks) => (
-            <Link href={ROUTES.terms} target='_blank' className='underline!'>
-              {chunks}
-            </Link>
-          ),
-          refund: (chunks) => (
-            <Link href={ROUTES.refundPolicy} target='_blank' className='underline!'>
-              {chunks}
-            </Link>
-          ),
-        })}
-      </p>
-    </Modal>
+            <PassTerms />
+          </DownloadOption>
+        </div>
+        <section className='mt-4 rounded-xl bg-canvas p-4 text-sm'>
+          <h3 className='m-0 text-sm font-bold text-ink'>{t('afterTitle', { days: PASS_DAYS })}</h3>
+          <p className='m-0 mt-1 leading-relaxed'>{t('afterText', { days: PASS_DAYS })}</p>
+          <p className='m-0 mt-2 text-xs leading-relaxed text-muted'>{t('keptText')}</p>
+        </section>
+        <p className='mt-4 mb-0 text-xs leading-relaxed'>{t('secure')}</p>
+        <p className='mt-1 mb-0 text-xs'>
+          {t.rich('agree', {
+            terms: (chunks) => (
+              <Link href={ROUTES.terms} target='_blank' className='underline!'>
+                {chunks}
+              </Link>
+            ),
+            refund: (chunks) => (
+              <Link href={ROUTES.refundPolicy} target='_blank' className='underline!'>
+                {chunks}
+              </Link>
+            ),
+          })}
+        </p>
+      </Modal>
+      <GuestWarningModal
+        open={open && confirmingGuest}
+        redirecting={redirecting}
+        onContinue={() => void pay()}
+        onSignIn={() => {
+          setConfirmingGuest(false)
+          onSignIn()
+        }}
+        onClose={() => setConfirmingGuest(false)}
+      />
+    </>
   )
 }
