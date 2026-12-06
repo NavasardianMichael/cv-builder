@@ -26,11 +26,12 @@ const AVATAR_STYLE: CSSProperties = {
 export const AccountMenu: FC = () => {
   const t = useTranslations('Nav')
   const tErrors = useTranslations('Errors')
+  const tCommon = useTranslations('Common')
   const user = useAuthStore.use.user()
   const isResolved = useAuthStore.use.isResolved()
   const logout = useAuthStore.use.logout()
   const router = useRouter()
-  const { message } = App.useApp()
+  const { message, modal } = App.useApp()
 
   if (!isResolved) return <Skeleton.Avatar active />
 
@@ -52,11 +53,20 @@ export const AccountMenu: FC = () => {
       key: 'logout',
       icon: <LogoutOutlined />,
       label: t('signOut'),
-      onClick: () => {
-        logout()
-          .then(() => router.push(ROUTES.home))
-          .catch((error: unknown) => message.error(tErrors(errorCopyKey(classifyError(error)))))
-      },
+      // Asked first: one stray click in the menu would otherwise end the session.
+      onClick: () =>
+        modal.confirm({
+          title: t('signOutConfirmTitle'),
+          content: t('signOutConfirmText'),
+          okText: t('signOut'),
+          cancelText: tCommon('cancel'),
+          onOk: () =>
+            logout()
+              .then(() => router.push(ROUTES.home))
+              .catch((error: unknown) => {
+                void message.error(tErrors(errorCopyKey(classifyError(error))))
+              }),
+        }),
     },
   ]
 
